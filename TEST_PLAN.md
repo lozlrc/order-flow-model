@@ -37,3 +37,10 @@ and the number of symbols that improve. An interval that includes zero is a no.
 
 A model that loses on the test day stays in the table. There is no second try on
 2020-01-30: anything changed after seeing it would need another unseen day.
+
+## What happened
+
+Run once on 2026-12-20, as planned. (1) Yes, for both models. (2) Yes, in every
+symbol. (3) Fewer bad fills for both models; higher P&L per share for the network
+at its own cut-off, not clearly so at equal volume. (4) Slowly. Numbers are in the
+README and `models/results.json`.

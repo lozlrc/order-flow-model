@@ -17,38 +17,54 @@ raw ITCH messages -> order book -> 20 order flow features -> linear model   -> m
 
 ## Results
 
-**One trading day so far**: NASDAQ, 07/30/2019, 282M messages, 40 active stocks
-and ETFs. Models are fitted on 9:45 to 13:15, every choice is made on 13:15 to
-14:15, and the numbers below come from 14:15 to 15:50. One day can show what a
-prediction costs and whether it holds for the rest of that day. It can't show
-that it holds next month, and the trading results in particular are small samples.
+Five full NASDAQ days, 1.6 billion messages, 40 active stocks and ETFs. Fitted on
+three days (July 30, August 30 and October 18, 2019), every choice made on a
+fourth (October 30), then scored **once** on a fifth, **January 30, 2020**, three
+months later. The [test plan](TEST_PLAN.md) was committed before any of the four
+new days was opened.
 
 ### Does order flow help?
 
-The target is the direction of the next midpoint move, whenever it comes (half
-come within 3 seconds). Scored on 586,886 samples:
+The target is the direction of the next midpoint move, whenever it comes. Scored
+on 2,754,676 samples from January 30, 2020:
 
 | model | log loss | accuracy | AUC |
 |---|---:|---:|---:|
-| always 50/50 | 0.6931 | 50.0% | 0.500 |
-| queue imbalance only | 0.6457 | 62.6% | 0.675 |
-| linear, book as it looks now | 0.6447 | 62.6% | 0.676 |
-| linear, book + order flow | 0.6411 | 63.2% | 0.683 |
-| network, book as it looks now | 0.6438 | 62.5% | 0.676 |
-| **network, book + order flow** | **0.6373** | **63.5%** | **0.688** |
+| always 50/50 | 0.6931 | 50.4% | 0.500 |
+| queue imbalance only | 0.6559 | 61.3% | 0.656 |
+| linear, book as it looks now | 0.6553 | 60.8% | 0.655 |
+| linear, book + order flow | 0.6525 | 61.8% | 0.663 |
+| network, book as it looks now | 0.6526 | 61.2% | 0.660 |
+| **network, book + order flow** | **0.6433** | **62.7%** | **0.676** |
 
-- **Most of the signal is already in the queue sizes.** That is the known result,
-  and a fair baseline has to include it.
-- **How the book got here adds to it.** Adding flow features improves the linear
-  model in 31 of 40 symbols and the network in 33.
-- **The network uses flow better than the linear model**: lower loss in 34 of 40
-  symbols, 0.0037 on average, 95% interval 0.0031 to 0.0044. The interval
-  resamples five-minute blocks across all symbols at once, because samples
-  seconds apart aren't independent, and neither are SPY and QQQ.
+| question | log loss saved | 95% interval | symbols better |
+|---|---:|---:|---:|
+| flow, in the linear model | 0.0028 | 0.0018 to 0.0036 | 31 of 39 |
+| flow, in the network | 0.0093 | 0.0087 to 0.0099 | 37 of 39 |
+| network over linear, both with flow | 0.0092 | 0.0085 to 0.0101 | **39 of 39** |
+
+- **Order flow adds to the book, mostly through the network.** The network gains
+  three times as much from it as the linear model does.
+- **Three quarters of the edge over a coin flip is still queue imbalance**, so a fair
+  baseline has to include it.
+- The interval resamples five-minute blocks across all symbols at once, because
+  samples seconds apart aren't independent, and neither are SPY and QQQ. It covers
+  luck within this day, not differences between days.
+
+**Does it go stale?** Models fitted on July 30, 2019 alone, scored later (log loss):
+
+| | Aug 30 | Oct 18 | Oct 30* | Jan 30 |
+|---|---:|---:|---:|---:|
+| queue imbalance | 0.6517 | 0.6542 | 0.6548 | 0.6558 |
+| linear | 0.6455 | 0.6469 | 0.6480 | 0.6528 |
+| network | 0.6401 | 0.6414 | 0.6411 | 0.6463 |
+
+Slowly. After six months the network trained on a single day still beats the linear
+model trained on three. (* also used to decide when to stop training.)
 
 ### What does it cost?
 
-The full day replayed with one thing added at a time: seven rounds, order rotated,
+July 30 replayed in full with one thing added at a time: seven rounds, order rotated,
 medians. Every book update in the 40 symbols gets a prediction, 29.7M in all.
 
 | | engine speed | total cost per prediction |
@@ -67,28 +83,39 @@ Runs vary by about 5%, or 30 ns a prediction, so small steps in this table are r
 
 ### Does a market maker do better?
 
-The engine's market maker quotes 100 shares a side in all 40 symbols and steps
-back from the side the signal is against. Only the signal changes. The simulator
+The engine's market maker quotes 100 shares a side in every symbol and steps back
+from the side the signal is against. Only the signal changes. The simulator
 charges for real queue position, 20 µs of delay each way, $0.0030 a share to take
-and pays $0.0020 to add (assumed fees). Each signal's cut-off was picked by P&L on
-the validation hour, then run once:
+and pays $0.0020 to add (assumed fees). Cut-offs were picked by P&L on October 30,
+then run once on January 30:
 
 | signal | shares | P&L | P&L per share | price move 1 s after a fill |
 |---|---:|---:|---:|---:|
-| none | 1,757,110 | $148 | 0.01¢ | -0.24¢ |
-| queue imbalance | 331,142 | $753 | 0.23¢ | -0.04¢ |
-| linear model | 368,202 | $1,099 | 0.30¢ | +0.01¢ |
-| neural network | 519,794 | $890 | 0.17¢ | -0.09¢ |
+| none | 11,154,306 | -$20,598 | -0.185¢ | -0.332¢ |
+| queue imbalance | 2,251,228 | -$1,848 | -0.082¢ | -0.197¢ |
+| linear model | 2,071,656 | -$1,216 | -0.059¢ | -0.143¢ |
+| neural network | 1,237,848 | **+$1,682** | **+0.136¢** | **-0.067¢** |
 
-- **Any signal beats none.** Without one, the price moves 0.24¢ against the maker
-  in the second after a fill, more than the rebate pays back.
-- **The models avoid more bad fills than queue imbalance does.** At about the same
-  volume (280,000 shares), the price moves -0.03¢ after a fill with queue
-  imbalance, +0.07¢ with the linear model and +0.06¢ with the network.
-- **The better predictor did not make more money.** The network predicts best, but
-  the linear model earned more per share here. Ninety minutes is too short to rank
-  them: the linear model beats queue imbalance in 26 of 40 symbols, the network in
-  21. Most of the profit at every setting is the assumed rebate.
+| against queue imbalance | P&L per share | price move after a fill |
+|---|---:|---:|
+| linear model | +0.02¢ (-0.09 to +0.13) | **+0.05¢ (+0.03 to +0.08)** |
+| neural network | **+0.22¢ (+0.07 to +0.38)** | **+0.13¢ (+0.09 to +0.18)** |
+| neural network, at equal volume | +0.04¢ (-0.08 to +0.14) | **+0.07¢ (+0.03 to +0.11)** |
+
+Intervals are 95%, from resampling symbols. Bold means zero is outside.
+
+- **Better predictions mean fewer bad fills.** That holds for both models, and for
+  the network at equal volume too.
+- **The profit needs more care.** Part of the network's advantage is that its best
+  cut-off trades about half as much. At equal volume its P&L per share is better,
+  but not by enough to rule out luck.
+- **The profit is thinner than the rebate.** It makes 0.14¢ a share while being
+  paid 0.20¢ to add liquidity. Without the rebate it would lose money.
+- The winning cut-off, 0.05, is the strictest one tried, so a stricter one might do
+  better. Trying it now would need another unseen day.
+
+On the first day alone, the network predicted better but earned less than the
+linear model. Ninety minutes was too short to tell.
 
 ## How it works
 
@@ -112,7 +139,7 @@ about 1,200 weights, run by 40 lines of portable SIMD with no libraries.
 
 **Tests** (`make test`, with address and undefined-behaviour checks). Features are
 compared with a recomputation from the full event history at 6,536 points, and
-with the mirrored book. The C++ models match the Python ones to 4e-7 on real inputs.
+with the mirrored book. The C++ models match the Python ones to 6e-7 on real inputs.
 
 ## Run it
 
@@ -120,24 +147,33 @@ with the mirrored book. The C++ models match the Python ones to 4e-7 on real inp
 git clone --recurse-submodules https://github.com/lozlrc/order-flow-model
 make && make test
 
-scripts/fetch_day.sh 07302019.NASDAQ_ITCH50.gz   # 3.4 GB, 8 GB unpacked
+# five days: 21 GB compressed, 49 GB unpacked
+for f in 07302019.NASDAQ_ITCH50 08302019.NASDAQ_ITCH50 S101819-v50.txt \
+         10302019.NASDAQ_ITCH50 01302020.NASDAQ_ITCH50; do scripts/fetch_day.sh $f.gz; done
 
 build/extract data/07302019.NASDAQ_ITCH50 build/20190730.bin
-uv run python train/train.py build/20190730.bin
+build/extract data/08302019.NASDAQ_ITCH50 build/20190830.bin
+build/extract data/S101819-v50.txt        build/20191018.bin
+build/extract data/10302019.NASDAQ_ITCH50 build/20191030.bin
+build/extract data/01302020.NASDAQ_ITCH50 build/20200130.bin
+
+uv run python train/train.py build/20*.bin       # the last day is the test
+build/trade data/10302019.NASDAQ_ITCH50 data/01302020.NASDAQ_ITCH50
 build/bench data/07302019.NASDAQ_ITCH50
-build/trade data/07302019.NASDAQ_ITCH50
 ```
 
-`train.py` takes several days as well. It then trains on the early ones and tests
-on the last, which is the experiment this needs next.
+`train.py` and `trade` also accept a single day, split by clock time.
 
 ## What this doesn't show
 
-- **One day.** No claim about other days, let alone profitability.
-- **The symbol list was chosen with the whole day in view**: the most active names
-  with tight spreads.
+- **One test day.** January 30, 2020 was busier than the training days (423M
+  messages against about 300M). One good day isn't a track record.
+- **A market maker in a simulator isn't a trading business.** The result depends on
+  an assumed rebate, and nobody reacts to our orders.
+- **The symbol list came from the first training day**: its most active names with
+  tight spreads.
 - **Overlapping samples.** Several samples can share the same next move. The
   intervals allow for it; the sample count overstates the evidence.
-- **The simulator's limits**: nobody reacts to our orders, hidden orders are
-  ignored, fees and delay are assumptions.
+- **The simulator's limits**: hidden orders are ignored, fees and delay are
+  assumptions.
 - **Laptop timings**, without pinned cores.
