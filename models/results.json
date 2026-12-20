@@ -1,0 +1,113 @@
+{
+ "files": [
+  "20190730.bin"
+ ],
+ "samples": {
+  "train": 1401508,
+  "valid": 359016,
+  "test": 586886
+ },
+ "models": {
+  "imbalance only": {
+   "valid": 0.6498915553092957,
+   "test": 0.6457371148003205,
+   "accuracy": 0.6259529107867626,
+   "auc": 0.674627720656381,
+   "test_by_seed": [
+    0.6457371115684509
+   ],
+   "seconds": 4.8
+  },
+  "linear, book": {
+   "valid": 0.6492388844490051,
+   "test": 0.6447264713071309,
+   "accuracy": 0.6256666541713383,
+   "auc": 0.6755707063464167,
+   "test_by_seed": [
+    0.6447265148162842
+   ],
+   "seconds": 3.7
+  },
+  "linear, book + flow": {
+   "valid": 0.6445434093475342,
+   "test": 0.6410817098356161,
+   "accuracy": 0.6317070095384794,
+   "auc": 0.6825300030223043,
+   "test_by_seed": [
+    0.641081690788269
+   ],
+   "seconds": 4.0
+  },
+  "network, book": {
+   "valid": 0.6481559872627258,
+   "test": 0.6438234428992651,
+   "accuracy": 0.6249936103434057,
+   "auc": 0.6764467268724202,
+   "test_by_seed": [
+    0.6438233852386475,
+    0.6437745094299316,
+    0.6438741683959961
+   ],
+   "seconds": 18.8
+  },
+  "network, book + flow": {
+   "valid": 0.639633297920227,
+   "test": 0.6373422679382246,
+   "accuracy": 0.635365300927267,
+   "auc": 0.6874641130694267,
+   "test_by_seed": [
+    0.6373423337936401,
+    0.6373895406723022,
+    0.6369947791099548
+   ],
+   "seconds": 27.6
+  }
+ },
+ "comparisons": [
+  {
+   "model": "linear, book",
+   "against": "imbalance only",
+   "saved": 0.0010106434931896212,
+   "low": 0.0007110358006210645,
+   "high": 0.0013516768959267297,
+   "symbols_better": 33,
+   "symbols": 40
+  },
+  {
+   "model": "linear, book + flow",
+   "against": "linear, book",
+   "saved": 0.0036447614715147767,
+   "low": 0.0029451469666160264,
+   "high": 0.004264587986263278,
+   "symbols_better": 31,
+   "symbols": 40
+  },
+  {
+   "model": "network, book",
+   "against": "linear, book",
+   "saved": 0.0009030284078657759,
+   "low": 0.0006242412227633722,
+   "high": 0.0011687103720821631,
+   "symbols_better": 29,
+   "symbols": 40
+  },
+  {
+   "model": "network, book + flow",
+   "against": "network, book",
+   "saved": 0.006481174961040532,
+   "low": 0.00534071260534546,
+   "high": 0.007551525233999039,
+   "symbols_better": 33,
+   "symbols": 40
+  },
+  {
+   "model": "network, book + flow",
+   "against": "linear, book + flow",
+   "saved": 0.0037394418973915313,
+   "low": 0.003094373726687638,
+   "high": 0.004389219513727016,
+   "symbols_better": 34,
+   "symbols": 40
+  }
+ ]
+}
