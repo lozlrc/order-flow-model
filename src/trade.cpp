@@ -2,6 +2,7 @@
 //
 //   build/trade <day>                      cut-offs from 13:15-14:14, test after
 //   build/trade <validation day> <test day>
+//   build/trade --explore <day>            every cut-off on one day, no test
 //
 // The engine's plain market maker quotes both sides of all 40 symbols and steps
 // back from the side the signal is against. Only the signal changes. Each signal
@@ -15,7 +16,9 @@
 #include <cinttypes>
 #include <cstdlib>
 #include <random>
+#include <string>
 
+#include "gateway.hpp"
 #include "maker.hpp"
 #include "model.hpp"
 #include "sim.hpp"
@@ -58,7 +61,11 @@ struct Desk {
     const flow::Universe& u;
     Signals& s;
     std::vector<flow::SymbolFlow> flows;
-    SimFarm<SignalMaker> farm;
+    // Through the engine's order manager, like any other strategy. Left to
+    // itself the maker only counts fills it has heard about, and a fill that
+    // crosses a cancel on the wire takes it past its limit.
+    using Trader = Gateway<SignalMaker>;
+    SimFarm<Trader> farm;
     Desk(const flow::Universe& universe, Signals& sig) : u(universe), s(sig), flows(universe.names.size()) {}
 
     void on_before_add(const Market& m, uint16_t l, uint64_t ts) { if (u.index[l] >= 0) farm.on_before_add(m, l, ts); }
@@ -102,18 +109,23 @@ Table trade_day(const char* path, uint64_t from, uint64_t to, const flow::Model*
     Signals sig{std::vector<std::array<float, kSignals>>(n), models[0], models[1], models[2]};
     Desk desk(u, sig);
     const SimConfig cfg{FillModel::Queue, 20'000, 20'000, 30, 20};
+    const QuoteMaker::Config base;
+    OmsLimits limits;
+    limits.max_order_shares = base.size;
+    limits.max_position = base.max_position;
     for (int k = 0; k < kSignals; ++k)
         for (double cut : kCuts)
             for (size_t i = 0; i < n; ++i) {
                 QuoteMaker::Config c;
                 c.lean = k ? cut : 2.0;
                 c.start = from; c.stop = to; c.flat = to;
-                desk.farm.add(u.locates[i], cfg, SignalMaker(c, &sig.now[i][size_t(k)]));
+                desk.farm.add(u.locates[i], cfg, Desk::Trader(SignalMaker(c, &sig.now[i][size_t(k)]), u.names[i], limits));
             }
     Feed<Desk> feed(desk);
     const auto r = run_file(path, feed, ~0ull, 0);
     Table t;
-    uint64_t open = 0;
+    uint64_t open = 0, stopped = 0;
+    int64_t peak = 0;
     size_t at = 0;
     for (auto& row : t)
         for (size_t c = 0; c < kCuts.size(); ++c) {
@@ -123,6 +135,8 @@ Table trade_day(const char* path, uint64_t from, uint64_t to, const flow::Model*
                 const Account& a = s.account();
                 const Top q = feed.mkt.top(u.locates[i]);
                 open += a.position != 0;
+                peak = std::max(peak, s.peak_position());
+                stopped += s.strategy().oms().killed() != KillReason::None;
                 const double p = double(a.marked(q.bid_px, q.ask_px)) / 1e4, m = s.avg_markout() * double(s.markout_shares());
                 x.by_symbol.push_back({p, double(a.shares), m, double(s.markout_shares())});
                 x.pnl += p;
@@ -132,8 +146,9 @@ Table trade_day(const char* path, uint64_t from, uint64_t to, const flow::Model*
             }
             row.push_back(std::move(x));
         }
-    std::printf("%s: %" PRIu64 " messages in %.0f s, anomalies %" PRIu64 ", %" PRIu64 " simulated traders not flat at the end\n",
-                path, r.msgs, r.wall_s, feed.anomalies(), open);
+    std::printf("%s: %" PRIu64 " messages in %.0f s, anomalies %" PRIu64 "\n", path, r.msgs, r.wall_s, feed.anomalies());
+    std::printf("  largest position %" PRId64 " of %" PRId64 " allowed, %" PRIu64 " traders not flat at the end, %" PRIu64 " kill switches tripped\n",
+                peak, base.max_position, open, stopped);
     return t;
 }
 
@@ -177,9 +192,14 @@ void compare(const char* what, const Total& a, const Total& b, size_t value, siz
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2 && argc != 3) { std::fprintf(stderr, "usage: %s <day>  |  <validation day> <test day>\n", argv[0]); return 2; }
+    const bool look = argc == 3 && std::string(argv[1]) == "--explore";
+    if (argc != 2 && argc != 3) { std::fprintf(stderr, "usage: %s <day>  |  <validation day> <test day>  |  --explore <day>\n", argv[0]); return 2; }
     const flow::Model imbalance("models/imbalance_only.txt"), linear("models/linear_book_flow.txt"), net("models/network_book_flow.txt");
     const flow::Model* const models[3] = {&imbalance, &linear, &net};
+    if (look) {  // one whole day, no choices made, nothing compared with an unseen day
+        everything("EXPLORATION, not a test", trade_day(argv[2], flow::hms(9, 45), flow::hms(15, 45), models));
+        return 0;
+    }
     const bool days = argc == 3;
     const Table valid = days ? trade_day(argv[1], flow::hms(9, 45), flow::hms(15, 45), models)
                              : trade_day(argv[1], flow::hms(13, 15), flow::hms(14, 14), models);

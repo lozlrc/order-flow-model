@@ -116,9 +116,8 @@ def fit(model, x, y, xv, yv, *, epochs=30, batch=8192, lr=2e-3, patience=4, seed
 
 
 def auc(score: np.ndarray, y: np.ndarray) -> float:
-    order = np.argsort(score, kind="stable")
-    rank = np.empty(len(score))
-    rank[order] = np.arange(1, len(score) + 1)
+    _, which, count = np.unique(score, return_inverse=True, return_counts=True)
+    rank = (np.cumsum(count) - (count - 1) / 2)[which]  # ties share their average rank
     n1 = y.sum()
     return float((rank[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * (len(y) - n1)))
 

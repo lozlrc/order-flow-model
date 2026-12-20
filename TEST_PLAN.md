@@ -44,3 +44,10 @@ Run once on 2026-12-20, as planned. (1) Yes, for both models. (2) Yes, in every
 symbol. (3) Fewer bad fills for both models; higher P&L per share for the network
 at its own cut-off, not clearly so at equal volume. (4) Slowly. Numbers are in the
 README and `models/results.json`.
+
+## Afterwards
+
+A review the same day found a bug in the trading comparison and two weaknesses in
+how question 1 was asked; see Corrections in the README. January 30, 2020 has not
+been used to fit or choose anything since. The corrected trading test and the
+stronger linear model need a new unseen day.
