@@ -104,4 +104,34 @@ class Model {
     std::vector<Layer> layers_;
 };
 
+// Logistic regression that can bend: each of the first seventeen features enters
+// as itself and through tanh, and the tanh part's weight moves with the spread,
+// the depth and the pace. Six weights per feature, one feature per line.
+class RicherLinear {
+  public:
+    explicit RicherLinear(const std::string& path) {
+        std::ifstream f(path);
+        for (auto& row : w_)
+            for (float& v : row) {
+                double d = 0;
+                f >> d;
+                v = float(d);
+            }
+        if (!f) { std::fprintf(stderr, "%s: not a model file this program can read\n", path.c_str()); std::exit(1); }
+    }
+    float operator()(const Vec& x) const {
+        const float spread = x[17], wide = spread > 0 ? 1.0f : 0.0f;
+        const float depth = std::tanh(x[18]), pace = std::tanh(x[19]);
+        float sum = 0;
+        for (size_t i = 0; i < w_.size(); ++i) {
+            const auto& w = w_[i];
+            sum += w[0] * x[i] + std::tanh(3 * x[i]) * (w[1] + w[2] * wide + w[3] * spread + w[4] * depth + w[5] * pace);
+        }
+        return sum;
+    }
+
+  private:
+    std::array<std::array<float, 6>, 17> w_{};
+};
+
 }  // namespace flow

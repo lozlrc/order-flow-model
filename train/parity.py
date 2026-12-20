@@ -1,27 +1,23 @@
-"""Write real test inputs and what each exported model should answer, computed in
-double precision straight from the exported text files."""
+"""Write real inputs and what each exported model should answer, worked out in
+double precision from the exported text files, for tests/test_model.cpp.
+
+    uv run python train/parity.py build/20191030.bin
+"""
+
+import sys
 
 import numpy as np
 
-x = np.fromfile("build/parity_x.bin", "<f4").reshape(-1, 20)[:200]
+from recheck import run
+from stronger_baseline import EVERYTHING, terms
+from train import DTYPE
 
-
-def run(path, x):
-    t = iter(open(path).read().split())
-    n, k = int(next(t)), int(next(t))
-    a = x[:, [int(next(t)) for _ in range(k)]].astype(np.float64)
-    for layer in range(n):
-        i, o = int(next(t)), int(next(t))
-        m = np.array([float(next(t)) for _ in range(o * (i + 1))]).reshape(o, i + 1)
-        a = a @ m[:, :-1].T + m[:, -1]
-        if layer + 1 < n:
-            a = np.maximum(a, 0)
-    return a[:, 0]
-
-
-names = ["linear_book_flow", "network_book_flow", "imbalance_only", "network_book"]
-want = [run(f"models/{n}.txt", x) for n in names]
+d = np.fromfile(sys.argv[1], DTYPE)
+x = d["x"][np.random.default_rng(0).choice(len(d), 200, replace=False)]
+w = np.loadtxt("models/linear_richer.txt").T.reshape(-1)
+names = ["linear_book_flow", "network_book_flow", "imbalance_only", "network_book", "network_fast"]
+want = [run(n, x.astype(np.float64)) for n in names] + [terms(x.astype(np.float64), EVERYTHING) @ w]
 with open("tests/parity.txt", "w") as f:
     print(len(x), file=f)
     for r in range(len(x)):
-        print(*(f"{v:.9g}" for v in x[r]), *(f"{w[r]:.9g}" for w in want), file=f)
+        print(*(f"{v:.9g}" for v in x[r]), *(f"{a[r]:.9g}" for a in want), file=f)

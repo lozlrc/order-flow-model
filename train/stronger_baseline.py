@@ -15,9 +15,9 @@ import sys
 import numpy as np
 
 from recheck import interval, run
-from train import DTYPE, SIGNED
+from train import DTYPE
 
-BOOK, EVERYTHING = [0, 1, 2], list(range(SIGNED))
+BOOK, EVERYTHING = [0, 1, 2], list(range(17))
 
 
 def terms(x: np.ndarray, use: list[int]) -> np.ndarray:

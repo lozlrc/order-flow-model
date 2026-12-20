@@ -25,11 +25,15 @@ FEATURES = (
     ["imbalance", "micro", "deep_imbalance"]
     + [f"{f}_{t}" for f in ("ofi", "trades", "adds", "cancels") for t in ("100ms", "1s", "10s")]
     + ["momentum_1s", "momentum_10s", "log_spread", "log_depth", "pace"]
+    + [f"{f}_{t}" for f in ("ofi", "trades", "momentum") for t in ("1ms", "10ms")]
 )
-SIGNED = 17
+N = len(FEATURES)
+UNSIGNED = [17, 18, 19]
+IS_SIGNED = np.array([i not in UNSIGNED for i in range(N)])
+TWENTY = list(range(20))  # what the published models use
 BOOK = [0, 1, 2, 17, 18, 19]  # what the book looks like now, no history of how it got there
 DTYPE = np.dtype([("ts", "<u8"), ("moved_at", "<u8"), ("symbol", "<u2"), ("up", "i1"),
-                  ("spread", "u1"), ("move", "<f4"), ("x", "<f4", (20,))])
+                  ("spread", "u1"), ("move", "<f4"), ("x", "<f4", (N,))])
 HOUR = 3600 * 10**9
 
 
@@ -50,7 +54,7 @@ def load(paths: list[str]) -> dict[str, np.ndarray]:
 
 def mirror(x: torch.Tensor) -> torch.Tensor:
     y = x.clone()
-    y[:, :SIGNED] *= -1
+    y[:, IS_SIGNED] *= -1
     return y
 
 
@@ -60,7 +64,7 @@ class Linear(torch.nn.Module):
 
     def __init__(self, use: list[int]):
         super().__init__()
-        self.use = [i for i in use if i < SIGNED]
+        self.use = [i for i in use if IS_SIGNED[i]]
         self.w = torch.nn.Parameter(torch.zeros(len(self.use)))
 
     def forward(self, x):
@@ -155,7 +159,7 @@ def going_stale(paths: list[str]) -> list[dict]:
     """Fit on the first day alone (stopping on the validation day), then score
     every other day. Compared with queue imbalance, also fitted on the first day."""
     first, valid = np.fromfile(paths[0], DTYPE), np.fromfile(paths[-2], DTYPE)
-    shift = np.where(np.arange(20) < SIGNED, 0.0, first["x"].mean(0, dtype=np.float64))
+    shift = np.where(IS_SIGNED, 0.0, first["x"].mean(0, dtype=np.float64))
     scale = np.sqrt(((first["x"] - shift) ** 2).mean(0, dtype=np.float64))
 
     def prepare(d):
@@ -164,8 +168,8 @@ def going_stale(paths: list[str]) -> list[dict]:
     x, y = prepare(first)
     xv, yv = prepare(valid)
     models = {}
-    for name, make in {"imbalance": lambda: Linear([0]), "linear": lambda: Linear(list(range(20))),
-                       "network": lambda: Net(list(range(20)))}.items():
+    for name, make in {"imbalance": lambda: Linear([0]), "linear": lambda: Linear(TWENTY),
+                       "network": lambda: Net(TWENTY)}.items():
         torch.manual_seed(0)
         models[name] = make()
         fit(models[name], x, y, xv, yv)
@@ -183,14 +187,14 @@ def main() -> None:
     paths = sorted(sys.argv[1:], key=lambda p: Path(p).name)
     parts = load(paths)
     tr = parts["train"]
-    shift = np.where(np.arange(20) < SIGNED, 0.0, tr["x"].mean(0, dtype=np.float64))
+    shift = np.where(IS_SIGNED, 0.0, tr["x"].mean(0, dtype=np.float64))
     scale = np.sqrt(((tr["x"] - shift) ** 2).mean(0, dtype=np.float64))
     xs = {k: torch.from_numpy(((d["x"] - shift) / scale).astype(np.float32)) for k, d in parts.items()}
     ys = {k: torch.from_numpy(d["up"].astype(np.float32)) for k, d in parts.items()}
     for k, d in parts.items():
         print(f"{k:6s} {len(d):9,d} samples  up {d['up'].mean():.3f}")
 
-    everything = list(range(20))
+    everything = TWENTY
     specs = {
         "imbalance only": lambda: Linear([0]),
         "linear, book": lambda: Linear(BOOK),

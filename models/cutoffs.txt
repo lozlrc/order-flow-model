@@ -1,0 +1,5 @@
+imbalance 0.10
+linear 0.14
+richer_linear 0.16
+network 0.14
+network_fast 0.21

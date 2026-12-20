@@ -95,7 +95,7 @@ int main() {
             a.f.compute(a.m, L, x);
             b.f.compute(b.m, L, y);
             for (int k = 0; k < flow::kFeatures; ++k) {
-                const float want = k < flow::kSigned ? -y[size_t(k)] : y[size_t(k)];
+                const float want = flow::is_signed(k) ? -y[size_t(k)] : y[size_t(k)];
                 assert(std::fabs(x[size_t(k)] - want) < 2e-3f);
             }
             // flows and momentum, summed from scratch with their decay
@@ -111,6 +111,15 @@ int main() {
                 for (int j = 0; j < 3; ++j)
                     assert(std::fabs(double(x[size_t(3 + f * 3 + j)]) - double(flow::squash(float(flows[f][j] * unit)))) < 2e-2);
             assert(std::fabs(x[15] - flow::squash(float(mom[0]))) < 5e-3 && std::fabs(x[16] - flow::squash(float(mom[1]))) < 5e-3);
+            for (int j = 0; j < 2; ++j) {
+                double ofi = 0, trades = 0, move = 0;
+                for (const Event& e : a.log)
+                    if (e.flow < 2) (e.flow ? trades : ofi) += e.v * std::exp(-(now - e.t) / flow::kFast[j]);
+                for (auto& [t, v] : a.moves) move += v * std::exp(-(now - t) / flow::kFast[j]);
+                assert(std::fabs(double(x[size_t(20 + j)]) - double(flow::squash(float(ofi * unit)))) < 2e-2);
+                assert(std::fabs(double(x[size_t(22 + j)]) - double(flow::squash(float(trades * unit)))) < 2e-2);
+                assert(std::fabs(x[size_t(24 + j)] - flow::squash(float(move))) < 5e-3);
+            }
             ++checked;
         }
     }

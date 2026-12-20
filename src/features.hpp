@@ -3,8 +3,9 @@
 // here looks past the message being processed.
 //
 // Sign convention: positive = pressure towards a higher price. Swapping the
-// roles of bid and ask flips the sign of the first kSigned features and leaves
-// the rest alone. Training and tests both rely on that.
+// roles of bid and ask flips the sign of every feature except the three that
+// describe the market rather than a direction (is_signed). Training and tests
+// both rely on that.
 //
 //   queue imbalance     (bid size - ask size) / (bid size + ask size)
 //   micro offset        imbalance x spread / 2, in ticks: where the
@@ -17,6 +18,9 @@
 //       adds, cancels   shares joining / leaving within five ticks of the best
 //   momentum            recent midpoint moves in ticks, two memories
 //   spread, depth, pace not signed: what kind of market this is right now
+//   fast flows          ofi, trades and momentum again, over 1 and 10 ms. Added
+//                       later, so they sit at the end and older models, which
+//                       never look past the first twenty, still work.
 #pragma once
 
 #include <array>
@@ -27,9 +31,11 @@
 
 namespace flow {
 
-constexpr int kSigned = 17, kFeatures = 20;
+constexpr int kFeatures = 26;
+constexpr bool is_signed(int i) { return i < 17 || i >= 20; }
 constexpr int kMem = 3;                                    // memories per flow
 constexpr float kTau[kMem] = {0.1f, 1.0f, 10.0f};          // seconds
+constexpr float kFast[2] = {0.001f, 0.010f};
 using Vec = std::array<float, kFeatures>;
 
 // Grows like the square root, so one huge order can't drown out the rest.
@@ -42,7 +48,10 @@ class SymbolFlow {
     void on_resting(const lob::Resting& e) {
         decay(e.ts);
         const float s = float(e.shares);
-        if (e.executed) bump(kTrades, e.side == 1 ? s : -s);          // an offer was lifted
+        if (e.executed) {                                             // an offer was lifted
+            bump(kTrades, e.side == 1 ? s : -s);
+            for (float& x : fast_[1]) x += e.side == 1 ? s : -s;
+        }
         else if (near(e.side, e.price)) bump(kCancels, e.side == 1 ? s : -s);
     }
     void on_added(const lob::Added& e) {
@@ -60,12 +69,16 @@ class SymbolFlow {
             if (t.bid_px <= top_.bid_px) e -= float(top_.bid_qty);
             if (t.ask_px <= top_.ask_px) e -= float(t.ask_qty);
             if (t.ask_px >= top_.ask_px) e += float(top_.ask_qty);
-            if (e != 0) bump(kOfi, e);
+            if (e != 0) {
+                bump(kOfi, e);
+                for (float& x : fast_[0]) x += e;
+            }
             const int64_t move2 = (int64_t(t.bid_px) + t.ask_px) - (int64_t(top_.bid_px) + top_.ask_px);
             if (move2) {
                 const float ticks = float(move2) / 200.0f;
                 mom_[0] += ticks;
                 mom_[1] += ticks;
+                for (float& x : fast_[2]) x += ticks;
             }
         }
         if (ok) {
@@ -107,6 +120,8 @@ class SymbolFlow {
         x[k++] = std::log(spread);
         x[k++] = std::log((b + a) * 0.5f * unit);
         x[k++] = std::log((pace_[0] / kTau[1] + 1.0f) / (pace_[1] / kTau[2] + 1.0f));
+        for (int f = 0; f < 3; ++f)
+            for (int j = 0; j < 2; ++j) x[size_t(k + f * 2 + j)] = squash(fast_[f][j] * (f < 2 ? unit : 1.0f));
     }
 
   private:
@@ -122,6 +137,10 @@ class SymbolFlow {
         for (int j = 0; j < kMem; ++j) d[j] = std::exp(-dt / kTau[j]);
         for (auto& f : flow_)
             for (int j = 0; j < kMem; ++j) f[j] *= d[j];
+        for (int j = 0; j < 2; ++j) {
+            const float q = std::exp(-dt / kFast[j]);
+            for (auto& f : fast_) f[j] *= q;
+        }
         mom_[0] *= d[1];
         mom_[1] *= d[2];
         pace_[0] *= d[1];
@@ -135,6 +154,7 @@ class SymbolFlow {
 
     float flow_[4][kMem] = {};
     float mom_[2] = {}, pace_[2] = {};
+    float fast_[3][2] = {};  // ofi, trades, momentum
     float typical_ = 0;
     lob::Top top_;
     uint64_t last_ = 0, first_ = 0, book_ts_ = 0;

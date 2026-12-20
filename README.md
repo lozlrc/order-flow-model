@@ -25,7 +25,8 @@ new days was opened.
 
 **A review after that run found mistakes**, in the trading test above all. They are
 listed under [Corrections](#corrections), and the affected claims below say so. The
-network's lead over the linear model held up in every check.
+network's lead over the linear model held up in every check. A [second
+test](TEST_PLAN_2.md) on two new days, with the mistakes fixed, is planned and frozen.
 
 ### Does order flow help?
 
@@ -175,7 +176,8 @@ Found in a review on 2026-12-20, after the test had been run and published.
 
 ## How it works
 
-**Features** ([features.hpp](src/features.hpp)). Twenty numbers per symbol, each
+**Features** ([features.hpp](src/features.hpp)). Twenty numbers per symbol, plus six
+faster ones that only the second test's extra network reads, each
 updated in constant time from the engine's hooks: queue imbalance at the best
 price and over five levels, and four kinds of signed volume (best-level order flow
 imbalance as defined by Cont, Kukanov and Stoikov, trades, adds, cancels), each
@@ -216,12 +218,12 @@ build/extract data/01302020.NASDAQ_ITCH50 build/20200130.bin
 uv run python train/train.py build/20*.bin       # the last day is the test
 uv run python train/recheck.py build/20191030.bin build/20200130.bin
 uv run python train/stronger_baseline.py build/201*.bin
-build/trade --explore data/10302019.NASDAQ_ITCH50
-build/trade data/10302019.NASDAQ_ITCH50 data/01302020.NASDAQ_ITCH50
+build/trade choose data/10302019.NASDAQ_ITCH50   # how models/cutoffs.txt was made
 build/bench data/07302019.NASDAQ_ITCH50
 ```
 
-`train.py` and `trade` also accept a single day, split by clock time.
+`train.py` also accepts a single day, split by clock time. The trading code behind
+the first test is at commit 763be48. The second test's commands are in its plan.
 
 ## What this doesn't show
 

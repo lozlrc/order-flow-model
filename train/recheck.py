@@ -29,7 +29,7 @@ def run(name: str, x: np.ndarray) -> np.ndarray:
     a = x[:, [int(next(t)) for _ in range(k)]]
     for layer in range(n):
         i, o = int(next(t)), int(next(t))
-        m = np.array([float(next(t)) for _ in range(o * (i + 1))], np.float32).reshape(o, i + 1)
+        m = np.array([float(next(t)) for _ in range(o * (i + 1))], x.dtype).reshape(o, i + 1)
         a = a @ m[:, :-1].T + m[:, -1]
         if layer + 1 < n:
             a = np.maximum(a, 0)
