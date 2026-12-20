@@ -3,8 +3,9 @@
     uv run python train/train.py build/20190730.bin
 
 With one day, the split is by clock time: early for fitting, middle for every
-choice, late for the one final score. With several days it is by day, in date
-order: the last is the test, the one before it validation.
+choice, late for the one final score. With several days (files named by date) it
+is by day: the last is the test, the one before it validation. Then it also asks
+how a model fitted on the first day alone holds up on later ones.
 
 A sample whose label is only known after its part ends is dropped, so nothing
 about a later part leaks into an earlier one.
@@ -33,7 +34,7 @@ HOUR = 3600 * 10**9
 
 
 def load(paths: list[str]) -> dict[str, np.ndarray]:
-    days = [np.fromfile(p, DTYPE) for p in sorted(paths)]
+    days = [np.fromfile(p, DTYPE) for p in paths]
     if len(days) == 1:
         d = days[0]
         a, b = 13 * HOUR + HOUR // 4, 14 * HOUR + HOUR // 4
@@ -151,8 +152,37 @@ def export(path: Path, model, scale: np.ndarray, shift: np.ndarray) -> None:
                 print(*(f"{v:.9g}" for v in (*row, bias)), file=f)
 
 
+def going_stale(paths: list[str]) -> list[dict]:
+    """Fit on the first day alone (stopping on the validation day), then score
+    every other day. Compared with queue imbalance, also fitted on the first day."""
+    first, valid = np.fromfile(paths[0], DTYPE), np.fromfile(paths[-2], DTYPE)
+    shift = np.where(np.arange(20) < SIGNED, 0.0, first["x"].mean(0, dtype=np.float64))
+    scale = np.sqrt(((first["x"] - shift) ** 2).mean(0, dtype=np.float64))
+
+    def prepare(d):
+        return torch.from_numpy(((d["x"] - shift) / scale).astype(np.float32)), torch.from_numpy(d["up"].astype(np.float32))
+
+    x, y = prepare(first)
+    xv, yv = prepare(valid)
+    models = {}
+    for name, make in {"imbalance": lambda: Linear([0]), "linear": lambda: Linear(list(range(20))),
+                       "network": lambda: Net(list(range(20)))}.items():
+        torch.manual_seed(0)
+        models[name] = make()
+        fit(models[name], x, y, xv, yv)
+    rows = []
+    for p in paths[1:]:
+        xt, yt = prepare(np.fromfile(p, DTYPE))
+        with torch.no_grad():
+            rows.append(dict(day=Path(p).stem, **{k: log_loss(m(xt), yt).mean().item() for k, m in models.items()}))
+        r = rows[-1]
+        print(f"  {r['day']}  imbalance {r['imbalance']:.5f}  linear {r['linear']:.5f}  network {r['network']:.5f}")
+    return rows
+
+
 def main() -> None:
-    parts = load(sys.argv[1:])
+    paths = sorted(sys.argv[1:], key=lambda p: Path(p).name)
+    parts = load(paths)
     tr = parts["train"]
     shift = np.where(np.arange(20) < SIGNED, 0.0, tr["x"].mean(0, dtype=np.float64))
     scale = np.sqrt(((tr["x"] - shift) ** 2).mean(0, dtype=np.float64))
@@ -211,12 +241,17 @@ def main() -> None:
         print(f"  {better:22s} vs {base:20s} {d.mean():+.5f}  [{lo:+.5f}, {hi:+.5f}]  better in "
               f"{by_symbol[present].sum()} of {present.sum()} symbols")
 
+    stale = []
+    if len(paths) > 2:
+        print(f"\nfitted on {Path(paths[0]).stem} alone, log loss on later days")
+        stale = going_stale(paths)
+
     # a few raw test rows with every model's answer, so the C++ can be checked against them
     pick = np.random.default_rng(0).choice(len(test), 2000, replace=False)
     test["x"][pick].astype("<f4").tofile("build/parity_x.bin")
     (out / "results.json").write_text(json.dumps(dict(
-        files=[Path(p).name for p in sys.argv[1:]], samples={k: len(d) for k, d in parts.items()},
-        models=results, comparisons=comparisons), indent=1) + "\n")
+        files=[Path(p).name for p in paths], samples={k: len(d) for k, d in parts.items()},
+        models=results, comparisons=comparisons, fitted_on_first_day_only=stale), indent=1) + "\n")
 
 
 if __name__ == "__main__":

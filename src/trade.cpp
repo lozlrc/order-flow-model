@@ -1,16 +1,20 @@
 // trade -- is a better prediction worth anything to a market maker?
 //
-//   build/trade data/07302019.NASDAQ_ITCH50
+//   build/trade <day>                      cut-offs from 13:15-14:14, test after
+//   build/trade <validation day> <test day>
 //
 // The engine's plain market maker quotes both sides of all 40 symbols and steps
 // back from the side the signal is against. Only the signal changes. Each signal
-// gets its own cut-off, chosen on the validation hour, then one run on the test
+// gets its own cut-off, chosen on the validation period, then one run on the test
 // period, which neither the models nor the cut-offs have seen.
 //
 // Fills come from the engine's simulator: real queue position, 20 us each way,
 // $0.0030 to take, $0.0020 rebate to add. The fee levels are assumptions.
+#include <algorithm>
+#include <array>
 #include <cinttypes>
 #include <cstdlib>
+#include <random>
 
 #include "maker.hpp"
 #include "model.hpp"
@@ -86,81 +90,126 @@ struct Desk {
     void on_trading_state(uint16_t l, bool on) { farm.on_trading_state(l, on); }
 };
 
-struct Total { double pnl = 0, markout = 0; uint64_t shares = 0, marked = 0; std::vector<double> by_symbol; };
+struct Total { double pnl = 0, markout = 0; uint64_t shares = 0, marked = 0; std::vector<std::array<double, 4>> by_symbol; };  // P&L, shares, markout, marked
+
+const std::vector<double> kCuts = {0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5};
+using Table = std::array<std::vector<Total>, kSignals>;  // [signal][cut-off]
+
+// One pass over a day with every signal and cut-off trading side by side.
+Table trade_day(const char* path, uint64_t from, uint64_t to, const flow::Model* const models[3]) {
+    const flow::Universe u(path, "symbols.txt");
+    const size_t n = u.names.size();
+    Signals sig{std::vector<std::array<float, kSignals>>(n), models[0], models[1], models[2]};
+    Desk desk(u, sig);
+    const SimConfig cfg{FillModel::Queue, 20'000, 20'000, 30, 20};
+    for (int k = 0; k < kSignals; ++k)
+        for (double cut : kCuts)
+            for (size_t i = 0; i < n; ++i) {
+                QuoteMaker::Config c;
+                c.lean = k ? cut : 2.0;
+                c.start = from; c.stop = to; c.flat = to;
+                desk.farm.add(u.locates[i], cfg, SignalMaker(c, &sig.now[i][size_t(k)]));
+            }
+    Feed<Desk> feed(desk);
+    const auto r = run_file(path, feed, ~0ull, 0);
+    Table t;
+    uint64_t open = 0;
+    size_t at = 0;
+    for (auto& row : t)
+        for (size_t c = 0; c < kCuts.size(); ++c) {
+            Total x;
+            for (size_t i = 0; i < n; ++i) {
+                const auto& s = *desk.farm.sims()[at++];
+                const Account& a = s.account();
+                const Top q = feed.mkt.top(u.locates[i]);
+                open += a.position != 0;
+                const double p = double(a.marked(q.bid_px, q.ask_px)) / 1e4, m = s.avg_markout() * double(s.markout_shares());
+                x.by_symbol.push_back({p, double(a.shares), m, double(s.markout_shares())});
+                x.pnl += p;
+                x.shares += a.shares;
+                x.markout += m;
+                x.marked += s.markout_shares();
+            }
+            row.push_back(std::move(x));
+        }
+    std::printf("%s: %" PRIu64 " messages in %.0f s, anomalies %" PRIu64 ", %" PRIu64 " simulated traders not flat at the end\n",
+                path, r.msgs, r.wall_s, feed.anomalies(), open);
+    return t;
+}
+
+const char* kHead = "%-18s %6s %12s %12s %14s %16s\n";
+void line(const char* name, double cut, const Total& x) {
+    char c[16] = "-";
+    if (cut > 0) std::snprintf(c, sizeof c, "%.2f", cut);
+    std::printf("%-18s %6s %12" PRIu64 " %12.0f %14.3f %16.3f\n", name, c, x.shares, x.pnl,
+                x.shares ? 100.0 * x.pnl / double(x.shares) : 0.0, x.marked ? x.markout / double(x.marked) / 100 : 0.0);
+}
+void everything(const char* title, const Table& t) {
+    std::printf("\n%s: every cut-off\n", title);
+    std::printf(kHead, "signal", "cut", "shares", "P&L $", "cents/share", "cents after 1s");
+    line(kName[0], 0, t[0][0]);
+    for (size_t k = 1; k < kSignals; ++k)
+        for (size_t c = 0; c < kCuts.size(); ++c) line(kName[k], kCuts[c], t[k][c]);
+}
+
+// Difference a - b in a per-share figure, with a 95% interval from resampling symbols.
+void compare(const char* what, const Total& a, const Total& b, size_t value, size_t weight, double unit) {
+    std::mt19937_64 rng(1);
+    const size_t n = a.by_symbol.size();
+    auto gap = [&](const std::vector<size_t>& pick) {
+        double v[2] = {0, 0}, w[2] = {0, 0};
+        for (size_t i : pick) {
+            v[0] += a.by_symbol[i][value]; w[0] += a.by_symbol[i][weight];
+            v[1] += b.by_symbol[i][value]; w[1] += b.by_symbol[i][weight];
+        }
+        return unit * ((w[0] > 0 ? v[0] / w[0] : 0) - (w[1] > 0 ? v[1] / w[1] : 0));
+    };
+    std::vector<size_t> all(n), pick(n);
+    for (size_t i = 0; i < n; ++i) all[i] = i;
+    std::vector<double> draws;
+    for (int d = 0; d < 4000; ++d) {
+        for (size_t& i : pick) i = rng() % n;
+        draws.push_back(gap(pick));
+    }
+    std::sort(draws.begin(), draws.end());
+    std::printf("    %-24s %+.3f cents  [%+.3f, %+.3f]\n", what, gap(all), draws[100], draws[3899]);
+}
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) { std::fprintf(stderr, "usage: %s <itch50-file>\n", argv[0]); return 2; }
-    const flow::Universe u(argv[1], "symbols.txt");
+    if (argc != 2 && argc != 3) { std::fprintf(stderr, "usage: %s <day>  |  <validation day> <test day>\n", argv[0]); return 2; }
     const flow::Model imbalance("models/imbalance_only.txt"), linear("models/linear_book_flow.txt"), net("models/network_book_flow.txt");
-    const size_t n = u.names.size();
-    Signals sig{std::vector<std::array<float, kSignals>>(n), &imbalance, &linear, &net};
-    Desk desk(u, sig);
+    const flow::Model* const models[3] = {&imbalance, &linear, &net};
+    const bool days = argc == 3;
+    const Table valid = days ? trade_day(argv[1], flow::hms(9, 45), flow::hms(15, 45), models)
+                             : trade_day(argv[1], flow::hms(13, 15), flow::hms(14, 14), models);
+    const Table test = days ? trade_day(argv[2], flow::hms(9, 45), flow::hms(15, 45), models)
+                            : trade_day(argv[1], flow::hms(14, 15), flow::hms(15, 45), models);
+    everything("VALIDATION", valid);
+    everything("TEST", test);
 
-    const std::vector<double> cuts = {0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5};
-    const SimConfig cfg{FillModel::Queue, 20'000, 20'000, 30, 20};
-    struct Window { uint64_t from, to; } windows[2] = {{flow::hms(13, 15), flow::hms(14, 14)}, {flow::hms(14, 15), flow::hms(15, 45)}};
-    for (const Window& w : windows)
-        for (int k = 0; k < kSignals; ++k)
-            for (double cut : cuts)
-                for (size_t i = 0; i < n; ++i) {
-                    QuoteMaker::Config c;
-                    c.lean = k ? cut : 2.0;
-                    c.start = w.from; c.stop = w.to; c.flat = w.to;
-                    desk.farm.add(u.locates[i], cfg, SignalMaker(c, &sig.now[i][size_t(k)]));
-                }
-    Feed<Desk> feed(desk);
-    const auto r = run_file(argv[1], feed, ~0ull, 0);
-    std::printf("%" PRIu64 " messages in %.0f s, %zu simulated traders\n", r.msgs, r.wall_s, desk.farm.sims().size());
+    size_t best[kSignals] = {}, level[kSignals] = {};
+    for (size_t k = 1; k < kSignals; ++k)
+        for (size_t c = 1; c < kCuts.size(); ++c)
+            if (valid[k][c].pnl > valid[k][best[k]].pnl) best[k] = c;
+    const double volume = double(valid[1][best[1]].shares);
+    auto off = [&](size_t k, size_t c) { return std::fabs(std::log(double(valid[k][c].shares) / volume)); };
+    level[1] = best[1];
+    for (size_t k = 2; k < kSignals; ++k)
+        for (size_t c = 1; c < kCuts.size(); ++c)
+            if (off(k, c) < off(k, level[k])) level[k] = c;
 
-    size_t at = 0;
-    std::vector<Total> t[2][kSignals];
-    uint64_t open = 0;
-    for (auto& window : t)
-        for (auto& row : window)
-            for (size_t c = 0; c < cuts.size(); ++c) {
-                Total x;
-                for (size_t i = 0; i < n; ++i) {
-                    const auto& s = *desk.farm.sims()[at++];
-                    const Account& a = s.account();
-                    const Top q = feed.mkt.top(u.locates[i]);
-                    const double p = double(a.marked(q.bid_px, q.ask_px)) / 1e4;
-                    open += a.position != 0;
-                    x.pnl += p;
-                    x.by_symbol.push_back(p);
-                    x.shares += a.shares;
-                    x.markout += s.avg_markout() * double(s.markout_shares());
-                    x.marked += s.markout_shares();
-                }
-                row.push_back(std::move(x));
-            }
-    auto line = [](const char* name, double cut, const Total& x) {
-        char c[16] = "-";
-        if (cut > 0) std::snprintf(c, sizeof c, "%.2f", cut);
-        std::printf("%-18s %6s %12" PRIu64 " %12.0f %14.2f %16.2f\n", name, c, x.shares, x.pnl,
-                    x.shares ? 100.0 * x.pnl / double(x.shares) : 0.0, x.marked ? x.markout / double(x.marked) / 100 : 0.0);
-    };
-    const char* head = "%-18s %6s %12s %12s %14s %16s\n";
-    for (int w = 0; w < 2; ++w) {
-        std::printf("\n%s: every cut-off\n", w ? "TEST 14:15-15:45" : "VALIDATION 13:15-14:14");
-        std::printf(head, "signal", "cut", "shares", "P&L $", "cents/share", "cents after 1s");
-        line(kName[0], 0, t[w][0][0]);
-        for (int k = 1; k < kSignals; ++k)
-            for (size_t c = 0; c < cuts.size(); ++c) line(kName[k], cuts[c], t[w][k][c]);
+    for (int round = 0; round < 2; ++round) {
+        const size_t* cut = round ? level : best;
+        std::printf("\nTEST, %s\n", round ? "cut-offs with about the same validation volume" : "cut-offs with the best validation P&L");
+        std::printf(kHead, "signal", "cut", "shares", "P&L $", "cents/share", "cents after 1s");
+        for (size_t k = 0; k < kSignals; ++k) line(kName[k], k ? kCuts[cut[k]] : 0, test[k][cut[k]]);
+        for (size_t k = 2; k < kSignals; ++k) {
+            const Total &a = test[k][cut[k]], &b = test[1][cut[1]];
+            std::printf("  %s minus queue imbalance\n", kName[k]);
+            compare("P&L per share", a, b, 0, 1, 100);
+            compare("price move after a fill", a, b, 2, 3, 0.01);
+        }
     }
-    std::printf("\nTEST, cut-off with the best validation P&L\n");
-    std::printf(head, "signal", "cut", "shares", "P&L $", "cents/share", "cents after 1s");
-    size_t chosen[kSignals] = {};
-    for (int k = 0; k < kSignals; ++k) {
-        for (size_t c = 1; k && c < cuts.size(); ++c)
-            if (t[0][k][c].pnl > t[0][k][chosen[k]].pnl) chosen[k] = c;
-        line(kName[k], k ? cuts[chosen[k]] : 0, t[1][k][chosen[k]]);
-    }
-    for (int k = 2; k < kSignals; ++k) {
-        int better = 0;
-        for (size_t i = 0; i < n; ++i) better += t[1][k][chosen[k]].by_symbol[i] > t[1][1][chosen[1]].by_symbol[i];
-        std::printf("%s beats queue imbalance in %d of %zu symbols\n", kName[k], better, n);
-    }
-    if (open) std::printf("note: %" PRIu64 " simulated traders did not finish flat\n", open);
     return 0;
 }
