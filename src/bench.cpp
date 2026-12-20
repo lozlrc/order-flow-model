@@ -23,12 +23,13 @@ struct Compute {
     void operator()(size_t, const flow::SymbolFlow& f, const lob::Market& m, uint16_t l, uint64_t) {
         flow::Vec x;
         f.compute(m, l, x);
-        sum += x[0] + x[19];
+        for (float v : x) sum += v;  // every feature has to be worked out
         ++n;
     }
 };
+template <class M>
 struct Score {
-    const flow::Model* model;
+    const M* model;
     uint64_t n = 0;
     double sum = 0;
     void operator()(size_t, const flow::SymbolFlow& f, const lob::Market& m, uint16_t l, uint64_t) {
@@ -46,15 +47,18 @@ struct Keep {
         if (n++ % 500 == 0) { out->emplace_back(); f.compute(m, l, out->back()); }
     }
 };
-double alone(const flow::Model& m, const std::vector<flow::Vec>& xs) {
-    double best = 1e9, sum = 0;
+template <class M>
+double alone(const M& m, const std::vector<flow::Vec>& xs) {
+    std::vector<double> took;
+    double sum = 0;
     for (int pass = 0; pass < 50; ++pass) {
         const uint64_t t = lob::now_ns();
         for (const auto& x : xs) sum += m(x);
-        best = std::min(best, double(lob::now_ns() - t) / double(xs.size()));
+        took.push_back(double(lob::now_ns() - t) / double(xs.size()));
     }
     if (sum == 0.123) std::puts("");  // the compiler must not drop the loop
-    return best;
+    std::sort(took.begin(), took.end());
+    return took[took.size() / 2];
 }
 struct Run { double seconds; uint64_t messages, scored; double sum; };
 
@@ -73,41 +77,53 @@ int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: %s <itch50-file> [rounds]\n", argv[0]); return 2; }
     const int rounds = argc > 2 ? std::atoi(argv[2]) : 5;
     const flow::Universe u(argv[1], "symbols.txt");
-    const flow::Model linear("models/linear_book_flow.txt"), net("models/network_book_flow.txt");
-    constexpr int kModes = 5;
-    const char* name[kModes] = {"engine alone", "+ keep flows up to date", "+ compute 20 features", "+ linear model", "+ neural network"};
+    const flow::Model linear("models/linear_book_flow.txt"), net("models/network_book_flow.txt"), fast("models/network_fast.txt");
+    const flow::RicherLinear richer("models/linear_richer.txt");
+    constexpr size_t kModes = 7, kFeatureMode = 2;
+    const char* name[kModes] = {"engine alone", "+ keep flows up to date", "+ compute 26 features", "  + linear", "  + richer linear", "  + network", "  + network, fast flows"};
     std::vector<double> secs[kModes];
     Run last[kModes]{};
-    for (int r = 0; r < rounds; ++r)
-        for (int k = 0; k < kModes; ++k) {
-            const int mode = (k + r) % kModes;
+    for (size_t r = 0; r < size_t(rounds); ++r)
+        for (size_t k = 0; k < kModes; ++k) {
+            const size_t mode = (k + r) % kModes;
             Run x{};
-            if (mode == 0) {
-                lob::Feed<> feed;
-                const auto q = lob::run_file(argv[1], feed, ~0ull, 0);
-                x = {q.wall_s, q.msgs, 0, 0};
-            } else if (mode == 1) x = replay(argv[1], u, Off{});
-            else if (mode == 2) x = replay(argv[1], u, Compute{});
-            else x = replay(argv[1], u, Score{mode == 3 ? &linear : &net});
+            switch (mode) {
+                case 0: {
+                    lob::Feed<> feed;
+                    const auto q = lob::run_file(argv[1], feed, ~0ull, 0);
+                    x = {q.wall_s, q.msgs, 0, 0};
+                    break;
+                }
+                case 1: x = replay(argv[1], u, Off{}); break;
+                case 2: x = replay(argv[1], u, Compute{}); break;
+                case 3: x = replay(argv[1], u, Score<flow::Model>{&linear}); break;
+                case 4: x = replay(argv[1], u, Score<flow::RicherLinear>{&richer}); break;
+                case 5: x = replay(argv[1], u, Score<flow::Model>{&net}); break;
+                default: x = replay(argv[1], u, Score<flow::Model>{&fast});
+            }
             if (r && x.sum != last[mode].sum) { std::fprintf(stderr, "scores changed between rounds\n"); return 1; }
             last[mode] = x;
             secs[mode].push_back(x.seconds);
         }
     const double n = double(last[1].scored), msgs = double(last[0].messages);
     std::printf("%.0f messages, %.0f predictions (every update in %zu symbols), %d rounds, medians\n\n", msgs, n, u.names.size(), rounds);
-    std::printf("%-26s %10s %14s %16s %18s\n", "", "seconds", "M messages/s", "ns/prediction", "added by this step");
+    std::printf("%-26s %9s %14s %15s %24s\n", "", "seconds", "M messages/s", "ns/prediction", "added to the row above*");
     const double base = median(secs[0]);
-    for (int k = 0; k < kModes; ++k) {
-        const double s = median(secs[k]);
-        std::vector<double> step;  // paired within a round
-        for (int r = 0; r < rounds && k; ++r) step.push_back((secs[k][size_t(r)] - secs[k == 4 ? 2 : k - 1][size_t(r)]) * 1e9 / n);
-        std::printf("%-26s %10.2f %14.2f", name[k], s, msgs / s / 1e6);
-        if (k) std::printf(" %16.1f %15.1f%s", (s - base) * 1e9 / n, median(step), k == 4 ? " *" : "");
+    for (size_t k = 0; k < kModes; ++k) {
+        const double sec = median(secs[k]);
+        std::printf("%-26s %9.2f %14.2f", name[k], sec, msgs / sec / 1e6);
+        if (k) {
+            std::vector<double> step;  // paired within a round
+            const size_t from = k > kFeatureMode ? kFeatureMode : k - 1;
+            for (size_t r = 0; r < size_t(rounds); ++r) step.push_back((secs[k][r] - secs[from][r]) * 1e9 / n);
+            std::printf(" %15.0f %24.0f", (sec - base) * 1e9 / n, median(step));
+        }
         std::printf("\n");
     }
-    std::printf("\n* against the features row, like the linear model\n");
+    std::printf("\n* each model is compared with the features row\n");
     std::vector<flow::Vec> xs;
     replay(argv[1], u, Keep{&xs});
-    std::printf("\nmodel alone, %zu real inputs already in cache: linear %.1f ns, network %.1f ns\n", xs.size(), alone(linear, xs), alone(net, xs));
+    std::printf("\nmodel alone, %zu real inputs already in cache, median of 50 passes, ns:\n  linear %.0f, richer linear %.0f, network %.0f, network with fast flows %.0f\n",
+                xs.size(), alone(linear, xs), alone(richer, xs), alone(net, xs), alone(fast, xs));
     return 0;
 }

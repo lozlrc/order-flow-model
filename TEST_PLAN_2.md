@@ -69,3 +69,16 @@ uv run python train/second_test.py predict build/20191230.bin build/20210813.bin
 build/trade score <day> build/<date>.tsv
 uv run python train/second_test.py trade build/20191230.tsv build/20210813.tsv
 ```
+
+## What happened
+
+Run on 2026-12-20, each day once, with the files as committed above.
+
+1. **Yes.** +0.0063 (0.0056 to 0.0073) and +0.0068 (0.0055 to 0.0076).
+2. **Yes.** +0.0117 (0.0105 to 0.0127) and +0.0138 (0.0129 to 0.0146).
+3. **Mixed** against queue imbalance: +0.080 cents (-0.0004 to +0.147) and +0.074
+   (+0.035 to +0.122). **No** against richer_linear: -0.054 (-0.118 to +0.008) and
+   +0.016 (-0.032 to +0.055).
+
+Left out because they changed name: BBT on both days, MYL in 2021. Full output is in
+`models/second_test.txt`.
