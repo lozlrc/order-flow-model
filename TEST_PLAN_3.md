@@ -56,3 +56,20 @@ uv run --with scikit-learn python train/trees.py final
 uv run --with scikit-learn python train/third_test.py build/20191230.bin build/20210813.bin
 make build/bench_trees && build/bench_trees build/trees_check.bin
 ```
+
+## What happened
+
+Run on 2026-12-26, each day once, after the plan and the models were committed. Log
+loss saved by the trees, each move once:
+
+| | Dec 30, 2019 | Aug 13, 2021 |
+|---|---:|---:|
+| trees over network | 0.0040 (0.0036 to 0.0044), 38 of 39 symbols | 0.0034 (0.0031 to 0.0036), 38 of 38 |
+| trees_fast over network_fast | 0.0110 (0.0105 to 0.0116), 39 of 39 | 0.0131 (0.0127 to 0.0135), 38 of 38 |
+
+1. **The trees predict better**, on both days and with both sets of inputs. With every
+   sample weighted equally the lead is smaller and still clear.
+2. **They cost far more.** About 9 microseconds for a prediction as scored, against
+   about 0.1 for the network. Without the mirror image it is about half that.
+
+Full output is in `models/third_test.txt`.

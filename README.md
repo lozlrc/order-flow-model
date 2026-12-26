@@ -27,6 +27,7 @@ before either file was unpacked, and each day was scored once.
 |---|---|---|---|
 | Does the network beat a fair linear model? | yes | yes | **yes** |
 | Do order flows over 1 and 10 ms help? | yes | yes | **yes** |
+| Does it beat boosted trees, [added later](TEST_PLAN_3.md)? | no | no | **no**, but it is about 100 times faster |
 | Does a market maker lose less after a fill than with queue imbalance? | just missed | yes | **mixed** |
 | ... and less than with the fair linear model? | no | no | **no** |
 
@@ -60,6 +61,29 @@ with every price move weighted equally however many samples it has; lower is bet
   network.
 - Intervals are 95%, resampling half hours across all symbols at once. They cover luck
   within a day. Two days agreeing says more than either interval.
+
+### Do boosted trees do better?
+
+Yes. Gradient-boosted trees are the usual strong opponent for this kind of data, and
+they were added after the second test, tuned on October 30 only and scored once under
+[their own plan](TEST_PLAN_3.md). Both days had already scored the other models, so this
+is weaker evidence than two unopened days. Log loss, each move once:
+
+| model | Dec 30, 2019 | Aug 13, 2021 | one prediction |
+|---|---:|---:|---:|
+| richer linear | 0.6017 | 0.6261 | 136 ns |
+| network | 0.5954 | 0.6194 | about 0.1 µs |
+| **trees, same 20 inputs** | **0.5914** | **0.6160** | about 9 µs |
+| network with 1 and 10 ms flows | 0.5836 | 0.6056 | about 0.1 µs |
+| **trees with 1 and 10 ms flows** | **0.5726** | **0.5925** | about 12 µs |
+
+- **The trees win everywhere that matters for accuracy**: both days, both sets of inputs,
+  and at least 38 symbols each time.
+- **The network keeps about two thirds of what the trees gain** over the richer linear
+  model (61% and 67%), for roughly a hundredth of the time. The trees' figure averages
+  each sample with its mirror image; without that it is about half as long.
+- The trees have not been tried in the market maker, and smaller, cheaper trees have not
+  been compared at the network's speed.
 
 ### What does it cost?
 
@@ -172,6 +196,11 @@ uv run python train/second_test.py predict build/20191230.bin build/20210813.bin
 build/trade score data/12302019.NASDAQ_ITCH50 build/20191230.tsv
 build/trade score data/S081321-v50.txt build/20210813.tsv
 uv run python train/second_test.py trade build/20191230.tsv build/20210813.tsv
+
+# boosted trees: fit (about 12 minutes), score, time
+uv run --with scikit-learn python train/trees.py final
+uv run --with scikit-learn python train/third_test.py build/20191230.bin build/20210813.bin
+make build/bench_trees && build/bench_trees build/trees_check.bin
 
 # or fit and choose again: three days to fit, October 30 to choose
 D="build/20190730.bin build/20190830.bin build/20191018.bin build/20191030.bin"

@@ -1,0 +1,28 @@
+20191230: 2,279,300 samples of 305,334 price moves, 39 symbols
+  richer_linear  log loss 0.6415  each move once 0.6017  accuracy 62.9%  AUC 0.680
+  network        log loss 0.6382  each move once 0.5954  accuracy 63.2%  AUC 0.685
+  trees          log loss 0.6374  each move once 0.5914  accuracy 63.3%  AUC 0.686
+  network_fast   log loss 0.6362  each move once 0.5836  accuracy 63.4%  AUC 0.688
+  trees_fast     log loss 0.6339  each move once 0.5726  accuracy 63.7%  AUC 0.691
+  network      over trees         every sample   -0.0009  [-0.0013, -0.0003]  better in 11 of 39
+  network      over trees         each move once -0.0040  [-0.0044, -0.0036]  better in 1 of 39
+  network_fast over trees_fast    every sample   -0.0023  [-0.0028, -0.0016]  better in 5 of 39
+  network_fast over trees_fast    each move once -0.0110  [-0.0116, -0.0105]  better in 0 of 39
+  trees        over richer_linear every sample   +0.0041  [+0.0035, +0.0046]  better in 37 of 39
+  trees        over richer_linear each move once +0.0103  [+0.0095, +0.0115]  better in 39 of 39
+  network      over richer_linear every sample   +0.0032  [+0.0029, +0.0036]  better in 38 of 39
+  network      over richer_linear each move once +0.0063  [+0.0056, +0.0073]  better in 39 of 39
+20210813: 2,134,341 samples of 469,796 price moves, 38 symbols
+  richer_linear  log loss 0.6498  each move once 0.6261  accuracy 61.9%  AUC 0.666
+  network        log loss 0.6457  each move once 0.6194  accuracy 62.2%  AUC 0.671
+  trees          log loss 0.6448  each move once 0.6160  accuracy 62.3%  AUC 0.673
+  network_fast   log loss 0.6426  each move once 0.6056  accuracy 62.6%  AUC 0.676
+  trees_fast     log loss 0.6389  each move once 0.5925  accuracy 63.0%  AUC 0.682
+  network      over trees         every sample   -0.0008  [-0.0010, -0.0006]  better in 9 of 38
+  network      over trees         each move once -0.0034  [-0.0036, -0.0031]  better in 0 of 38
+  network_fast over trees_fast    every sample   -0.0037  [-0.0044, -0.0031]  better in 4 of 38
+  network_fast over trees_fast    each move once -0.0131  [-0.0135, -0.0127]  better in 0 of 38
+  trees        over richer_linear every sample   +0.0049  [+0.0041, +0.0059]  better in 37 of 38
+  trees        over richer_linear each move once +0.0101  [+0.0090, +0.0110]  better in 38 of 38
+  network      over richer_linear every sample   +0.0041  [+0.0034, +0.0049]  better in 36 of 38
+  network      over richer_linear each move once +0.0068  [+0.0055, +0.0076]  better in 36 of 38
