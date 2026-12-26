@@ -4,7 +4,7 @@ INC       = -Iengine/src -Isrc
 HDRS      = $(wildcard src/*.hpp) $(wildcard engine/src/*.hpp)
 SAN       = -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all
 
-all: build/extract build/bench build/trade
+all: build/extract build/bench build/bench_trees build/trade
 
 build/test_%: tests/test_%.cpp $(HDRS)
 	@mkdir -p build
